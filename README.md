@@ -5,11 +5,16 @@ Installation docs are [here][operator-sdk-installation].
 
 ## Run locally
 
-To run locally, you must set the operand image as shown below.
+To run the operator built from the code using a kubeconfig with `cluster-admin` permissions:
 
 ```
 export RELATED_IMAGE_OPERAND="quay.io/app-sre/cincinnati:2873c6b"
-operator-sdk run --local
+export OPERATOR_NAME=updateservice-operator
+export POD_NAMESPACE=openshift-update-service
+### Ensure above namespace exists on the cluster and is the current active
+oc create namespace --dry-run=client -o yaml "${POD_NAMESPACE}" | oc apply -f -
+oc project "${POD_NAMESPACE}"
+KUBECONFIG=path/to/kubeconfig make run
 ```
 
 ## Using an init container to load graph data
@@ -17,13 +22,20 @@ operator-sdk run --local
 The UpdateService graph data is loaded from an init container. Before deploying 
 the update-service-operator, you will need to [build and push an init container containing the graph data](docs/graph-data-init-container.md).
 
+## Build operator image
+
+```console
+podman build -f ./Dockerfile --platform=linux/amd64 -t your-registry/your-repo/your-update-service-operator:tag
+podman push your-registry/your-repo/your-update-service-operator:tag
+```
+
 ## Deploy operator
 
 ```
 make deploy
 ```
 
-By default, operator will be deployed using the default operator image `quay.io/updateservice/update-service-operator:latest`. If you want to override the default operator image with your image, set 
+By default, operator will be deployed using the default operator image `controller:latest`. If you want to override the default operator image with your image, set 
 
 ```
 export RELATED_IMAGE_OPERATOR="your-registry/your-repo/your-update-service-opertor-image:tag"
@@ -54,17 +66,28 @@ make unit-test
 ## Generating OLM manifests
 
 Here are the steps to generate the operator-framework manifests in the bundle format
-* Set the `VERSION` value in the shell
+* Set the `OPERATOR_VERSION` value in the shell
 * Set the `IMG` value pointing to the OSUS operator which should be part of the operator bundle.
 * Run `make bundle`.
 
 Example:
 
 ```sh
-VERSION=4.9.0
+OPERATOR_VERSION=4.9.0
 IMG=registry.com/cincinnati-openshift-update-service-operator:v4.6.0
 make bundle
 ```
+
+## Test a PR with a cluster-bot cluster
+
+Follow [ci-docs](https://docs.ci.openshift.org/docs/how-tos/testing-operator-sdk-operators/#launching-clusters-with-operator-built-from-pr-via-cluster-bot). E.g., issuing the following message to "Cluster Bot" in Slack
+
+```
+launch 4.16,openshift/cincinnati-operator#185 aws
+```
+
+
+will launch a 4.16 cluster on `aws` and install the built operator from [PR#185](https://github.com/openshift/cincinnati-operator/pull/185).
 
 ## Documentation
 * [Deploy disconnected update service](./docs/disconnected-updateservice-operator.md)

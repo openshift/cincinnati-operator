@@ -4,14 +4,18 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
 	routev1 "github.com/openshift/api/route/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +35,10 @@ const (
 	// the env config on the operand Pod. Storing the annotation ensures that
 	// the Pod will be replaced whenever the content of the ConfigMap changes.
 	EnvConfigHashAnnotation string = "updateservice.operator.openshift.io/env-config-hash"
+
+	// DescriptionAnnotation is the key for an annotation used for describing specific behaviour of given object.
+	//  https://kubernetes.io/docs/reference/labels-annotations-taints/#description
+	DescriptionAnnotation = "kubernetes.io/description"
 )
 
 type graphBuilderProperties struct {
@@ -85,6 +93,7 @@ type kubeResources struct {
 	policyEngineService      *corev1.Service
 	policyEngineRoute        *routev1.Route
 	policyEngineOldRoute     *routev1.Route
+	networkPolicy            *networkingv1.NetworkPolicy
 	trustedCAConfig          *corev1.ConfigMap
 	trustedClusterCAConfig   *corev1.ConfigMap
 	pullSecret               *corev1.Secret
@@ -128,6 +137,7 @@ func newKubeResources(instance *cv1.UpdateService, image string, pullSecret *cor
 	k.policyEngineService = k.newPolicyEngineService(instance)
 	k.policyEngineRoute = k.newPolicyEngineRoute(instance)
 	k.policyEngineOldRoute = k.oldPolicyEngineRoute(instance)
+	k.networkPolicy = k.newNetworkPolicy(instance)
 	return &k, nil
 }
 
@@ -137,6 +147,12 @@ func (k *kubeResources) newPodDisruptionBudget(instance *cv1.UpdateService) *pol
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      namePodDisruptionBudget(instance),
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "This PodDisruptionBudget blocks graceful evictions " +
+					"(but cannot guard against all external disruption) " +
+					"to try and keep at least one Pod running at all times, if the Update Service instance " +
+					"specifies two or more replicas.",
+			},
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
 			MinAvailable: &minAvailable,
@@ -155,6 +171,12 @@ func (k *kubeResources) newGraphBuilderService(instance *cv1.UpdateService) *cor
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "This Service exposes a client-agnostic update graph to other clients within the cluster. " +
+					"This allows convenient in-cluster access to those graphs, and also allows platform monitoring to " +
+					"scrape graph-builder containers for Prometheus metrics. " +
+					"See https://github.com/openshift/cincinnati/blob/master/docs/design/cincinnati.md#graph-builder for more details",
+			},
 			Labels: map[string]string{
 				"app": name,
 			},
@@ -165,13 +187,13 @@ func (k *kubeResources) newGraphBuilderService(instance *cv1.UpdateService) *cor
 				{
 					Name:       "graph-builder",
 					Port:       8080,
-					TargetPort: intstr.FromInt(8080),
+					TargetPort: intstr.FromInt32(8080),
 					Protocol:   corev1.ProtocolTCP,
 				},
 				{
 					Name:       "status-gb",
 					Port:       9080,
-					TargetPort: intstr.FromInt(9080),
+					TargetPort: intstr.FromInt32(9080),
 					Protocol:   corev1.ProtocolTCP,
 				},
 			},
@@ -189,6 +211,11 @@ func (k *kubeResources) newPolicyEngineService(instance *cv1.UpdateService) *cor
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "It exposes views of the update graph by applying a set of filters " +
+					"which are defined within the particular Policy Engine instance. " +
+					"See https://github.com/openshift/cincinnati/blob/master/docs/design/cincinnati.md#policy-engine for more details",
+			},
 			Labels: map[string]string{
 				"app": name,
 			},
@@ -199,13 +226,13 @@ func (k *kubeResources) newPolicyEngineService(instance *cv1.UpdateService) *cor
 				{
 					Name:       "policy-engine",
 					Port:       80,
-					TargetPort: intstr.FromInt(8081),
+					TargetPort: intstr.FromInt32(8081),
 					Protocol:   corev1.ProtocolTCP,
 				},
 				{
 					Name:       "status-pe",
 					Port:       9081,
-					TargetPort: intstr.FromInt(9081),
+					TargetPort: intstr.FromInt32(9081),
 					Protocol:   corev1.ProtocolTCP,
 				},
 			},
@@ -223,6 +250,11 @@ func (k *kubeResources) newPolicyEngineRoute(instance *cv1.UpdateService) *route
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "It exposes views of the update graph by applying a set of filters " +
+					"which are defined within the particular Policy Engine instance. " +
+					"See https://github.com/openshift/cincinnati/blob/master/docs/design/cincinnati.md#policy-engine for more details",
+			},
 			Labels: map[string]string{
 				"app": nameDeployment(instance),
 			},
@@ -249,6 +281,11 @@ func (k *kubeResources) oldPolicyEngineRoute(instance *cv1.UpdateService) *route
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "It exposes views of the update graph by applying a set of filters " +
+					"which are defined within the particular Policy Engine instance. " +
+					"See https://github.com/openshift/cincinnati/blob/master/docs/design/cincinnati.md#policy-engine for more details",
+			},
 			Labels: map[string]string{
 				"app": nameDeployment(instance),
 			},
@@ -269,11 +306,220 @@ func (k *kubeResources) oldPolicyEngineRoute(instance *cv1.UpdateService) *route
 	}
 }
 
+func egressPorts(releases string) []int32 {
+	seen := map[int32]bool{}
+	var ports []int32
+	add := func(url string, addDefaultOnErr bool) {
+		p, redacted, err := portFromURL(url)
+		if err != nil {
+			log.Error(err, "Failed to parse port from url", "url", redacted)
+			if !addDefaultOnErr {
+				return
+			}
+			p = 443
+		}
+		if !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
+		}
+	}
+
+	registry := strings.SplitN(releases, "/", 2)[0]
+
+	registryNoProxy := noProxy(registry)
+
+	if namespaceFromInternalHost(registry) == "" && !registryNoProxy {
+		for _, env := range []string{"HTTP_PROXY", "HTTPS_PROXY"} {
+			if v := os.Getenv(env); v != "" {
+				add(v, false)
+			}
+		}
+	}
+
+	// When a proxy is configured for an external registry, the pod talks to
+	// the proxy, not the registry directly, so only proxy ports are needed.
+	if len(ports) == 0 {
+		add("https://"+registry, true)
+	}
+	return ports
+}
+
+func noProxy(registry string) bool {
+	noProxyEnv := os.Getenv("NO_PROXY")
+	if noProxyEnv == "" {
+		return false
+	}
+	// ref. https://docs.redhat.com/en/documentation/openshift_container_platform/3.11/html/configuring_clusters/install-config-http-proxies
+	// Example from the doc: NO_PROXY=master.hostname.example.com,10.1.0.0/16,172.30.0.0/16
+	if i := strings.IndexAny(registry, ":"); i > -1 {
+		registry = registry[:i]
+	}
+	for _, s := range strings.Split(noProxyEnv, ",") {
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "*" {
+			return true
+		}
+		if trimmed == registry {
+			return true
+		}
+		// Subdomain Wildcards
+		if strings.HasPrefix(trimmed, ".") && strings.HasSuffix(registry, trimmed) {
+			return true
+		}
+		if ip := net.ParseIP(registry); ip != nil {
+			if _, ipNet, err := net.ParseCIDR(trimmed); err == nil && ipNet.Contains(ip) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func portFromURL(rawURL string) (int32, string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 0, "url is redacted", fmt.Errorf("failed to parse URL: %w", err)
+	}
+	if u.User != nil {
+		u.User = url.UserPassword("xxx", "xxx")
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.ParseInt(p, 10, 32)
+		if err != nil || n < 1 || n > 65535 {
+			return 0, u.String(), fmt.Errorf("invalid port %q in URL", p)
+		}
+		return int32(n), u.String(), nil
+	}
+	switch u.Scheme {
+	case "http":
+		return 80, u.String(), nil
+	case "https":
+		return 443, u.String(), nil
+	default:
+		return 0, u.String(), fmt.Errorf("invalid URL scheme %q", u.Scheme)
+	}
+}
+
+func namespaceFromInternalHost(host string) string {
+	h, _, err := net.SplitHostPort(host)
+	if err != nil {
+		h = host
+	}
+	const svcSuffix = ".svc"
+	const svcClusterLocalSuffix = ".svc.cluster.local"
+	var prefix string
+	var found bool
+	if prefix, found = strings.CutSuffix(h, svcClusterLocalSuffix); !found {
+		prefix, found = strings.CutSuffix(h, svcSuffix)
+	}
+	if !found {
+		return ""
+	}
+	parts := strings.Split(prefix, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-1]
+}
+
+func (k *kubeResources) newNetworkPolicy(instance *cv1.UpdateService) *networkingv1.NetworkPolicy {
+	ports := egressPorts(instance.Spec.Releases)
+	egressPolicyPorts := make([]networkingv1.NetworkPolicyPort, len(ports))
+	for i, p := range ports {
+		egressPolicyPorts[i] = networkingv1.NetworkPolicyPort{
+			Protocol: corev1ProtocolPtr(corev1.ProtocolTCP),
+			Port:     intOrStringPtr(intstr.FromInt32(p)),
+		}
+	}
+
+	registry := strings.SplitN(instance.Spec.Releases, "/", 2)[0]
+	registryEgress := networkingv1.NetworkPolicyEgressRule{
+		Ports: egressPolicyPorts,
+	}
+	egressDescription := "This NetworkPolicy allows egress restricted to the necessary ports, to support graph-builder scraping and DNS. "
+	if ns := namespaceFromInternalHost(registry); ns != "" {
+		registryEgress.To = []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					corev1.LabelMetadataName: ns,
+				},
+			},
+		}}
+		egressDescription = fmt.Sprintf("This NetworkPolicy allows egress restricted to namespace %s on the necessary ports, to support graph-builder scraping and DNS. ", ns)
+	}
+
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      instance.Name,
+			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: egressDescription +
+					"It allows ingress from the router, to support serving policy-engine responses. " +
+					"All other ingress is blocked, including, for now, metrics scraping.",
+			},
+			Labels: map[string]string{
+				"app": instance.Name,
+			},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					"app": nameDeployment(instance),
+				},
+			},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{
+				// Traffic from the router to the policy-engine service
+				From: []networkingv1.NetworkPolicyPeer{{
+					NamespaceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{
+							"policy-group.network.openshift.io/ingress": "",
+						},
+					},
+				}},
+				Ports: []networkingv1.NetworkPolicyPort{{
+					Protocol: corev1ProtocolPtr(corev1.ProtocolTCP),
+					Port:     intOrStringPtr(intstr.FromString("policy-engine")),
+				}},
+			}},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				// TCP access only to the necessary ports, for registry access, possibly via proxies
+				registryEgress, {
+					To: []networkingv1.NetworkPolicyPeer{{
+						NamespaceSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{
+								"kubernetes.io/metadata.name": "openshift-dns",
+							},
+						},
+						PodSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{
+								"dns.operator.openshift.io/daemonset-dns": "default",
+							},
+						},
+					}},
+					Ports: []networkingv1.NetworkPolicyPort{{
+						Protocol: corev1ProtocolPtr(corev1.ProtocolTCP),
+						Port:     intOrStringPtr(intstr.FromInt32(5353)),
+					}, {
+						Protocol: corev1ProtocolPtr(corev1.ProtocolUDP),
+						Port:     intOrStringPtr(intstr.FromInt32(5353)),
+					}},
+				}},
+		},
+	}
+}
+
+func corev1ProtocolPtr(proto corev1.Protocol) *corev1.Protocol { return &proto }
+
+func intOrStringPtr(intOrString intstr.IntOrString) *intstr.IntOrString { return &intOrString }
+
 func (k *kubeResources) newEnvConfig(instance *cv1.UpdateService) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      nameEnvConfig(instance),
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "This ConfigMap contains the environment information shared by the containers of UpdateService",
+			},
 		},
 		Data: map[string]string{
 			"gb.rust_backtrace":              "0",
@@ -311,6 +557,9 @@ func (k *kubeResources) newGraphBuilderConfig(instance *cv1.UpdateService) (*cor
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      nameConfig(instance),
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "This ConfigMap contains the configuration file for the graph-builder",
+			},
 		},
 		Data: map[string]string{
 			"gb.toml": builder.String(),
@@ -326,6 +575,9 @@ func (k *kubeResources) newDeployment(instance *cv1.UpdateService) *appsv1.Deplo
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: fmt.Sprintf("This deployment launches the components for the OpenShift UpdateService %s", instance.Name),
+			},
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &instance.Spec.Replicas,
@@ -443,6 +695,9 @@ func (k *kubeResources) newPullSecret(instance *cv1.UpdateService, s *corev1.Sec
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      namePullSecretCopy(instance),
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "It contains the pull credentials from the global pull secret for the cluster",
+			},
 		},
 		Data: s.Data,
 	}
@@ -458,6 +713,9 @@ func (k *kubeResources) newTrustedCAConfig(instance *cv1.UpdateService, cm *core
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      nameAdditionalTrustedCA(instance),
 			Namespace: instance.Namespace,
+			Annotations: map[string]string{
+				DescriptionAnnotation: "This ConfigMap contains additional certificate authorities to be trusted during image registry access.",
+			},
 		},
 		Data: cm.Data,
 	}
@@ -579,7 +837,7 @@ func (k *kubeResources) newGraphBuilderContainer(instance *cv1.UpdateService, im
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   "/liveness",
-					Port:   intstr.FromInt(9080),
+					Port:   intstr.FromInt32(9080),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
@@ -593,7 +851,7 @@ func (k *kubeResources) newGraphBuilderContainer(instance *cv1.UpdateService, im
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   "/readiness",
-					Port:   intstr.FromInt(9080),
+					Port:   intstr.FromInt32(9080),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
@@ -703,7 +961,7 @@ func (k *kubeResources) newPolicyEngineContainer(instance *cv1.UpdateService, im
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   "/livez",
-					Port:   intstr.FromInt(9081),
+					Port:   intstr.FromInt32(9081),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
@@ -717,7 +975,7 @@ func (k *kubeResources) newPolicyEngineContainer(instance *cv1.UpdateService, im
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   "/readyz",
-					Port:   intstr.FromInt(9081),
+					Port:   intstr.FromInt32(9081),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
