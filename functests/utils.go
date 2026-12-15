@@ -22,12 +22,12 @@ import (
 const (
 	customResourceName = "example"
 	operatorName       = "updateservice-operator"
-	operatorNamespace  = "openshift-updateservice"
+	operatorNamespace  = "openshift-update-service"
 	crdName            = "updateservices.updateservice.operator.openshift.io"
 	resource           = "updateservices"
 	replicas           = 1
 	retryInterval      = time.Second * 30
-	timeout            = time.Second * 600
+	timeout            = time.Minute * 20
 )
 
 // getConfig is the function used to retrieve the kubernetes config

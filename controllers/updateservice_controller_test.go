@@ -16,6 +16,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -120,8 +121,16 @@ func TestEnsureConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+	verifyAnnotation(t, found.ObjectMeta.Annotations, "the configuration file for the graph-builder")
 	// TODO: check that the gb.toml is corrently rendered with updateservice.Spec
 	assert.NotEmpty(t, found.Data["gb.toml"])
+}
+
+func verifyAnnotation(t *testing.T, annotations map[string]string, keywords ...string) {
+	assert.Contains(t, annotations, DescriptionAnnotation)
+	for _, keyword := range keywords {
+		assert.Contains(t, annotations[DescriptionAnnotation], keyword)
+	}
 }
 
 func TestEnsureEnvConfig(t *testing.T) {
@@ -140,6 +149,7 @@ func TestEnsureEnvConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+	verifyAnnotation(t, found.ObjectMeta.Annotations, "the environment information shared")
 	assert.NotEmpty(t, found.Data["pe.upstream"])
 }
 
@@ -201,6 +211,7 @@ func TestEnsurePullSecret(t *testing.T) {
 				assert.Empty(t, found)
 			} else {
 				verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+				verifyAnnotation(t, found.ObjectMeta.Annotations, "the pull credentials from the global pull secret")
 				assert.Equal(t, found.Data, test.expectedSecret.Data)
 			}
 		})
@@ -306,6 +317,7 @@ func TestEnsureAdditionalTrustedCA(t *testing.T) {
 				assert.Empty(t, found)
 			} else {
 				verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+				verifyAnnotation(t, found.ObjectMeta.Annotations, "additional certificate authorities to be trusted")
 				assert.Equal(t, found.Data, test.expectedConfigMap.Data)
 			}
 		})
@@ -382,6 +394,7 @@ func TestEnsureDeployment(t *testing.T) {
 			}
 
 			verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+			verifyAnnotation(t, found.ObjectMeta.Annotations, "launches the components for the OpenShift UpdateService", updateservice.Name)
 			assert.Equal(t, found.Spec.Selector.MatchLabels["app"], nameDeployment(updateservice))
 			assert.Equal(t, found.Spec.Replicas, &updateservice.Spec.Replicas)
 
@@ -424,6 +437,7 @@ func TestEnsureGraphBuilderService(t *testing.T) {
 	}
 
 	verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+	verifyAnnotation(t, found.ObjectMeta.Annotations, "a client-agnostic update graph to other clients within the cluster")
 	assert.Equal(t, found.ObjectMeta.Labels["app"], nameGraphBuilderService(updateservice))
 	assert.Equal(t, found.Spec.Selector["deployment"], nameDeployment(updateservice))
 }
@@ -446,6 +460,7 @@ func TestEnsurePolicyEngineService(t *testing.T) {
 	}
 
 	verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+	verifyAnnotation(t, found.ObjectMeta.Annotations, "views of the update graph by applying a set of filters")
 	assert.Equal(t, found.ObjectMeta.Labels["app"], namePolicyEngineService(updateservice))
 	assert.Equal(t, found.Spec.Selector["deployment"], nameDeployment(updateservice))
 }
@@ -510,6 +525,7 @@ func TestEnsurePodDisruptionBudget(t *testing.T) {
 			}
 
 			verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+			verifyAnnotation(t, found.ObjectMeta.Annotations, "at least one Pod running at all times")
 			assert.Equal(t, found.Spec.Selector.MatchLabels["app"], nameDeployment(updateservice))
 
 			minAvailable := getMinAvailablePBD(updateservice)
@@ -609,12 +625,161 @@ func TestEnsurePolicyEngineRoute(t *testing.T) {
 			}
 
 			verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+			verifyAnnotation(t, found.ObjectMeta.Annotations, "exposes views of the update graph")
 			assert.Equal(t, found.ObjectMeta.Labels["app"], nameDeployment(updateservice))
 			assert.Equal(t, found.Spec.To.Kind, "Service")
 			assert.Equal(t, found.Spec.To.Name, namePolicyEngineService(updateservice))
 			assert.Equal(t, found.Spec.Port.TargetPort, intstr.FromString("policy-engine"))
 		})
 	}
+}
+
+func TestEnsureNetworkPolicy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("NO_PROXY", "")
+
+	tests := []struct {
+		name                 string
+		existingObjs         []runtime.Object
+		expectedEgress       int
+		expectedRegistryPort int32
+	}{
+		{
+			name: "CreateNetworkPolicy",
+			existingObjs: []runtime.Object{
+				newDefaultUpdateService(),
+				newSecret(),
+			},
+			expectedEgress:       2,
+			expectedRegistryPort: 443,
+		},
+		{
+			name: "CreateNetworkPolicyCustomPort",
+			existingObjs: []runtime.Object{
+				func() *cv1.UpdateService {
+					us := newDefaultUpdateService()
+					us.Spec.Releases = "myregistry.example.com:8443/ocp-release"
+					return us
+				}(),
+				newSecret(),
+			},
+			expectedEgress:       2,
+			expectedRegistryPort: 8443,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := newTestReconciler(test.existingObjs...)
+
+			updateservice := &cv1.UpdateService{}
+			err := r.Client.Get(context.TODO(), types.NamespacedName{Name: testName, Namespace: testNamespace}, updateservice)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ps, err := r.findPullSecret(context.TODO(), log, updateservice)
+			if err != nil {
+				assert.Error(t, err)
+			}
+
+			resources, err := newKubeResources(updateservice, testOperandImage, ps, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = r.ensureNetworkPolicy(context.TODO(), log, updateservice, resources)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			found := &networkingv1.NetworkPolicy{}
+			err = r.Client.Get(context.TODO(), types.NamespacedName{Name: updateservice.Name, Namespace: updateservice.Namespace}, found)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			verifyOwnerReference(t, found.ObjectMeta.OwnerReferences[0], updateservice)
+
+			// Ingress: router -> policy-engine
+			assert.Equal(t, 1, len(found.Spec.Ingress), "should have 1 ingress rule")
+			assert.Equal(t, intstr.FromString("policy-engine"), *found.Spec.Ingress[0].Ports[0].Port)
+			assert.Contains(t, found.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels, "policy-group.network.openshift.io/ingress")
+
+			// Egress: registry + DNS
+			assert.Equal(t, test.expectedEgress, len(found.Spec.Egress), "should have expected egress rules")
+			assert.Equal(t, intstr.FromInt32(test.expectedRegistryPort), *found.Spec.Egress[0].Ports[0].Port)
+			assert.Equal(t, corev1.ProtocolTCP, *found.Spec.Egress[0].Ports[0].Protocol)
+
+			// DNS egress
+			dnsEgress := found.Spec.Egress[1]
+			assert.Equal(t, "openshift-dns", dnsEgress.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"])
+			assert.Equal(t, 2, len(dnsEgress.Ports), "DNS egress should have TCP+UDP ports")
+			assert.Equal(t, intstr.FromInt32(5353), *dnsEgress.Ports[0].Port)
+			assert.Equal(t, intstr.FromInt32(5353), *dnsEgress.Ports[1].Port)
+			dnsProtocols := map[corev1.Protocol]bool{
+				*dnsEgress.Ports[0].Protocol: true,
+				*dnsEgress.Ports[1].Protocol: true,
+			}
+			assert.True(t, dnsProtocols[corev1.ProtocolTCP], "DNS egress should include TCP")
+			assert.True(t, dnsProtocols[corev1.ProtocolUDP], "DNS egress should include UDP")
+		})
+	}
+}
+
+func TestEnsureNetworkPolicyUpdatesOnPortChange(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("NO_PROXY", "")
+
+	pullSecret := newSecret()
+	updateservice := &cv1.UpdateService{
+		TypeMeta: metav1.TypeMeta{
+			Kind:       testUpdateServiceKind,
+			APIVersion: testUpdateServiceAPIVersion,
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      testName,
+			Namespace: testNamespace,
+		},
+		Spec: cv1.UpdateServiceSpec{
+			Replicas:       testReplicas,
+			Releases:       "quay.io/ocp-release/release",
+			GraphDataImage: testGraphDataImage,
+		},
+	}
+
+	// Get expected NetworkPolicy (port 443 for quay.io)
+	resources, err := newKubeResources(updateservice, testOperandImage, pullSecret, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedPolicy := resources.networkPolicy
+
+	// Create "stale" NetworkPolicy with port 8080 instead of 443
+	oldPolicy := expectedPolicy.DeepCopy()
+	oldPolicy.Spec.Egress[0].Ports[0].Port = intOrStringPtr(intstr.FromInt32(8080))
+
+	// Set up reconciler with the old policy already existing
+	r := newTestReconciler(updateservice, oldPolicy)
+
+	// Call ensureNetworkPolicy
+	err = r.ensureNetworkPolicy(context.TODO(), log, updateservice, resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fetch the NetworkPolicy and verify the port was updated to 443
+	found := &networkingv1.NetworkPolicy{}
+	err = r.Client.Get(context.TODO(), types.NamespacedName{Name: updateservice.Name, Namespace: updateservice.Namespace}, found)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify the port was updated to 443 in the first egress rule (registry egress)
+	assert.Equal(t, 2, len(found.Spec.Egress), "should have 2 egress rules: registry and DNS")
+	assert.Equal(t, 1, len(found.Spec.Egress[0].Ports), "first egress rule should have 1 port")
+	assert.Equal(t, intstr.FromInt32(443), *found.Spec.Egress[0].Ports[0].Port, "registry port should be 443 for quay.io")
 }
 
 func newRequest(updateservice *cv1.UpdateService) reconcile.Request {
@@ -626,7 +791,7 @@ func newRequest(updateservice *cv1.UpdateService) reconcile.Request {
 }
 
 func newTestReconciler(initObjs ...runtime.Object) *UpdateServiceReconciler {
-	c := fake.NewFakeClientWithScheme(scheme.Scheme, initObjs...)
+	c := fake.NewClientBuilder().WithRuntimeObjects(initObjs...).WithStatusSubresource(&cv1.UpdateService{}).Build()
 	return &UpdateServiceReconciler{
 		Client:            c,
 		Scheme:            scheme.Scheme,

@@ -16,7 +16,7 @@ metadata:
         }
       ]
     capabilities: Basic Install
-    createdAt: "2023-08-09T15:46:12Z"
+    createdAt: "2026-12-04T22:57:03Z"
     description: Creates and maintains an OpenShift Update Service instance
     features.operators.openshift.io/cnf: "false"
     features.operators.openshift.io/cni: "false"
@@ -28,10 +28,14 @@ metadata:
     features.operators.openshift.io/token-auth-aws: "false"
     features.operators.openshift.io/token-auth-azure: "false"
     features.operators.openshift.io/token-auth-gcp: "false"
+    kubernetes.io/description: "This OpenShift Update Service operator Deployment
+      reconciles local UpdateServices into more fundamental Kubernetes\nand OpenShift
+      resources like Cincinnati Deployments and Routes, and it reports the status
+      of those components in \nthe UpdateService status.\n"
     operatorframework.io/suggested-namespace: openshift-update-service
-    operators.operatorframework.io/builder: operator-sdk-v1.28.0-ocp
+    operators.operatorframework.io/builder: operator-sdk-v1.31.0-ocp
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v3
-  name: update-service-operator.v5.0.2-dev
+  name: update-service-operator.v5.0.3-dev
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -43,12 +47,32 @@ spec:
       name: updateservices.updateservice.operator.openshift.io
       resources:
       - kind: Service
-        name: ""
-        version: ""
+        name: policy-engine-service
+        version: v1
       specDescriptors:
-      - path: replicas
+      - description: graphDataImage is a container image that contains the UpdateService
+          graph data.
+        displayName: Graph Data Image
+        path: graphDataImage
+      - description: releases is the repository in which release images are tagged,
+          such as quay.io/openshift-release-dev/ocp-release.
+        displayName: Releases
+        path: releases
+      - description: replicas is the number of pods to run. When >=2, a PodDisruptionBudget
+          will ensure that voluntary disruption leaves at least one Pod running at
+          all times.
+        displayName: Replicas
+        path: replicas
       statusDescriptors:
-      - path: replicas
+      - description: Conditions describe the state of the UpdateService resource.
+        displayName: Conditions
+        path: conditions
+      - description: "policyEngineURI is the external URI which exposes the policy
+          engine.  Available paths from this URI include: \n * /api/upgrades_info/v1/graph,
+          with the update graph recommendations. * /api/upgrades_info/graph, with
+          the update graph recommendations, versioned by content-type (e.g. application/vnd.redhat.cincinnati.v1+json)."
+        displayName: Policy Engine URI
+        path: policyEngineURI
       version: v1
   description: |-
     # Use Case
@@ -92,6 +116,100 @@ spec:
           - ""
           resources:
           - configmaps
+          - pods
+          - secrets
+          - services
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - apps
+          resources:
+          - deployments
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - config.openshift.io
+          resources:
+          - images
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - networking.k8s.io
+          resources:
+          - networkpolicies
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - policy
+          resources:
+          - poddisruptionbudgets
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - route.openshift.io
+          resources:
+          - routes
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - updateservice.operator.openshift.io
+          resources:
+          - '*'
+          verbs:
+          - get
+          - list
+          - watch
+        serviceAccountName: updateservice-operator
+      deployments:
+      - name: updateservice-operator
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              name: updateservice-operator
+          strategy: {}
+          template:
+            metadata:
+              labels:
+                name: updateservice-operator
+            spec:
+              containers:
+              - env:
+                - name: POD_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.name
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: OPERATOR_NAME
+                  value: updateservice-operator
+                - name: RELATED_IMAGE_OPERAND
+                  value: quay.io/cincinnati/cincinnati:latest
+                image: controller:latest
+                imagePullPolicy: IfNotPresent
+                name: updateservice-operator
+                resources: {}
+              serviceAccountName: updateservice-operator
+      permissions:
+      - rules:
+        - apiGroups:
+          - ""
+          resources:
+          - configmaps
           - endpoints
           - events
           - persistentvolumeclaims
@@ -107,12 +225,6 @@ spec:
           - patch
           - update
           - watch
-        - apiGroups:
-          - ""
-          resources:
-          - pods
-          verbs:
-          - get
         - apiGroups:
           - apps
           resources:
@@ -130,13 +242,6 @@ spec:
           - watch
         - apiGroups:
           - apps
-          resources:
-          - deployments
-          - replicasets
-          verbs:
-          - get
-        - apiGroups:
-          - apps
           resourceNames:
           - updateservice-operator
           resources:
@@ -144,20 +249,24 @@ spec:
           verbs:
           - update
         - apiGroups:
-          - config.openshift.io
-          resources:
-          - images
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
           - monitoring.coreos.com
           resources:
           - servicemonitors
           verbs:
           - create
           - get
+        - apiGroups:
+          - networking.k8s.io
+          resources:
+          - networkpolicies
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
         - apiGroups:
           - policy
           resources:
@@ -194,38 +303,6 @@ spec:
           - update
           - watch
         serviceAccountName: updateservice-operator
-      deployments:
-      - name: updateservice-operator
-        spec:
-          replicas: 1
-          selector:
-            matchLabels:
-              name: updateservice-operator
-          strategy: {}
-          template:
-            metadata:
-              labels:
-                name: updateservice-operator
-            spec:
-              containers:
-              - env:
-                - name: POD_NAME
-                  valueFrom:
-                    fieldRef:
-                      fieldPath: metadata.name
-                - name: POD_NAMESPACE
-                  valueFrom:
-                    fieldRef:
-                      fieldPath: metadata.namespace
-                - name: OPERATOR_NAME
-                  value: updateservice-operator
-                - name: RELATED_IMAGE_OPERAND
-                  value: quay.io/cincinnati/cincinnati:latest
-                image: controller:latest
-                imagePullPolicy: Always
-                name: updateservice-operator
-                resources: {}
-              serviceAccountName: updateservice-operator
     strategy: deployment
   installModes:
   - supported: true
@@ -260,4 +337,4 @@ spec:
   relatedImages:
   - image: quay.io/cincinnati/cincinnati:latest
     name: operand
-  version: 5.0.2-dev
+  version: 5.0.3-dev
