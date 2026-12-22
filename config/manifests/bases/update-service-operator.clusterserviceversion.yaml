@@ -133,6 +133,7 @@ spec:
   - email: aos-team-ota@redhat.com
     name: OpenShift Update Service maintainers
   maturity: alpha
+  minKubeVersion: 1.25.0
   provider:
     name: Red Hat
   version: 0.0.0

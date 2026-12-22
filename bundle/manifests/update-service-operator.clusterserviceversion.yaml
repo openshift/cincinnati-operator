@@ -16,7 +16,7 @@ metadata:
         }
       ]
     capabilities: Basic Install
-    createdAt: "2026-12-22T21:33:59Z"
+    createdAt: "2026-12-22T22:09:57Z"
     description: Creates and maintains an OpenShift Update Service instance
     features.operators.openshift.io/cnf: "false"
     features.operators.openshift.io/cni: "false"
@@ -338,6 +338,7 @@ spec:
   - email: aos-team-ota@redhat.com
     name: OpenShift Update Service maintainers
   maturity: alpha
+  minKubeVersion: 1.25.0
   provider:
     name: Red Hat
   relatedImages:
