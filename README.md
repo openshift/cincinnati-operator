@@ -1,7 +1,7 @@
 # update-service-operator
 
-This operator is developed using the [operator SDK][operator-sdk], version 1.9.0.
-Installation docs are [here][operator-sdk-installation].
+This operator is developed using the [operator SDK][operator-sdk], version 1.38.0-ocp (the OpenShift build).
+Installation docs for the upstream project are [here][operator-sdk-installation].
 
 ## Run locally
 
@@ -61,7 +61,7 @@ make unit-test
 ```
 
 [operator-sdk]: https://sdk.operatorframework.io/docs/
-[operator-sdk-installation]: https://v1-9-x.sdk.operatorframework.io/docs/installation/
+[operator-sdk-installation]: https://sdk.operatorframework.io/docs/installation/
 
 ## Generating OLM manifests
 

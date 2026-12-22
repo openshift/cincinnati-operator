@@ -16,7 +16,7 @@ metadata:
         }
       ]
     capabilities: Basic Install
-    createdAt: "2026-12-04T22:57:03Z"
+    createdAt: "2026-12-22T22:09:57Z"
     description: Creates and maintains an OpenShift Update Service instance
     features.operators.openshift.io/cnf: "false"
     features.operators.openshift.io/cni: "false"
@@ -33,8 +33,8 @@ metadata:
       resources like Cincinnati Deployments and Routes, and it reports the status
       of those components in \nthe UpdateService status.\n"
     operatorframework.io/suggested-namespace: openshift-update-service
-    operators.operatorframework.io/builder: operator-sdk-v1.31.0-ocp
-    operators.operatorframework.io/project_layout: go.kubebuilder.io/v3
+    operators.operatorframework.io/builder: operator-sdk-v1.38.0-ocp
+    operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
   name: update-service-operator.v5.0.3-dev
   namespace: placeholder
 spec:
@@ -50,15 +50,18 @@ spec:
         name: policy-engine-service
         version: v1
       specDescriptors:
-      - description: graphDataImage is a container image that contains the UpdateService
-          graph data.
+      - description: |-
+          graphDataImage is a container image that contains the UpdateService graph
+          data.
         displayName: Graph Data Image
         path: graphDataImage
-      - description: releases is the repository in which release images are tagged,
+      - description: |-
+          releases is the repository in which release images are tagged,
           such as quay.io/openshift-release-dev/ocp-release.
         displayName: Releases
         path: releases
-      - description: replicas is the number of pods to run. When >=2, a PodDisruptionBudget
+      - description: |-
+          replicas is the number of pods to run. When >=2, a PodDisruptionBudget
           will ensure that voluntary disruption leaves at least one Pod running at
           all times.
         displayName: Replicas
@@ -67,10 +70,13 @@ spec:
       - description: Conditions describe the state of the UpdateService resource.
         displayName: Conditions
         path: conditions
-      - description: "policyEngineURI is the external URI which exposes the policy
-          engine.  Available paths from this URI include: \n * /api/upgrades_info/v1/graph,
-          with the update graph recommendations. * /api/upgrades_info/graph, with
-          the update graph recommendations, versioned by content-type (e.g. application/vnd.redhat.cincinnati.v1+json)."
+      - description: |-
+          policyEngineURI is the external URI which exposes the policy
+          engine.  Available paths from this URI include:
+
+
+          * /api/upgrades_info/v1/graph, with the update graph recommendations.
+          * /api/upgrades_info/graph, with the update graph recommendations, versioned by content-type (e.g. application/vnd.redhat.cincinnati.v1+json).
         displayName: Policy Engine URI
         path: policyEngineURI
       version: v1
@@ -332,6 +338,7 @@ spec:
   - email: aos-team-ota@redhat.com
     name: OpenShift Update Service maintainers
   maturity: alpha
+  minKubeVersion: 1.25.0
   provider:
     name: Red Hat
   relatedImages:
