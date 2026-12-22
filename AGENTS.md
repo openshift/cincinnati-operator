@@ -4,7 +4,7 @@
 
 ## Project Overview
 
-The **Cincinnati Operator** (also known as **OpenShift Update Service Operator** or **OSUS**) is a Kubernetes operator built using the [Operator SDK](https://sdk.operatorframework.io/) (v1.31.0-ocp). It manages the lifecycle of the OpenShift Update Service, which provides update graph information for OpenShift clusters.
+The **Cincinnati Operator** (also known as **OpenShift Update Service Operator** or **OSUS**) is a Kubernetes operator built using the [Operator SDK](https://sdk.operatorframework.io/) (v1.38.0-ocp). It manages the lifecycle of the OpenShift Update Service, which provides update graph information for OpenShift clusters.
 
 ### What This Operator Does
 

@@ -92,7 +92,7 @@ $(LOCALBIN):
 
 KUSTOMIZE_VERSION ?= 5.2.1
 CONTROLLER_TOOLS_VERSION ?= v0.14.0
-OPERATOR_SDK_VERSION ?= v1.31.0-ocp
+OPERATOR_SDK_VERSION ?= v1.38.0-ocp
 
 .PHONY: controller-gen
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
@@ -114,9 +114,9 @@ $(KUSTOMIZE): $(LOCALBIN)
 
 .PHONY: operator-sdk
 OPERATOR_SDK ?= $(LOCALBIN)/operator-sdk
-OPERATOR_SDK_URL ?= https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/operator-sdk/4.15.21/operator-sdk-v1.31.0-ocp-linux-x86_64.tar.gz
+OPERATOR_SDK_URL ?= https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/operator-sdk/4.18.22/operator-sdk-v1.38.0-ocp-linux-x86_64.tar.gz
 ###for mac arm64 users:
-###OPERATOR_SDK_URL ?= https://mirror.openshift.com/pub/openshift-v4/arm64/clients/operator-sdk/4.15.21/operator-sdk-v1.31.0-ocp-darwin-aarch64.tar.gz
+###OPERATOR_SDK_URL ?= https://mirror.openshift.com/pub/openshift-v4/arm64/clients/operator-sdk/4.18.22/operator-sdk-v1.38.0-ocp-darwin-aarch64.tar.gz
 operator-sdk: $(OPERATOR_SDK)
 $(OPERATOR_SDK): $(LOCALBIN)
 	@if test -x $(LOCALBIN)/operator-sdk && ! $(LOCALBIN)/operator-sdk version | grep -q $(OPERATOR_SDK_VERSION); then \
